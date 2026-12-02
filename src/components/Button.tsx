@@ -1,12 +1,13 @@
-import { Pressable, PressableProps, StyleSheet } from 'react-native';
-import { Text } from './Themed';
+import { Pressable, PressableProps, StyleProp, StyleSheet, TextStyle } from "react-native";
+import { Text } from "./Themed";
 
 interface ButtonProps extends PressableProps {
   label: string;
   fullWidth?: boolean;
   size?: keyof typeof sizes;
   color?: keyof typeof colors;
-  variant?: 'outlined' | 'contained' | 'text';
+  variant?: "outlined" | "contained" | "text";
+  textStyle?: StyleProp<TextStyle>;
 }
 
 const sizes = {
@@ -46,60 +47,60 @@ const colors = {
   primary: {
     text: {
       content: {},
-      text: { color: '#2563EB' },
+      text: { color: "#2563EB" },
     },
     outlined: {
       content: {
         borderWidth: 1,
-        borderColor: '#2563EB',
+        borderColor: "#2563EB",
         // backgroundColor: '#afc3ed',
       },
-      text: { color: '#2563EB' },
+      text: { color: "#2563EB" },
     },
     contained: {
-      content: { backgroundColor: '#2563EB' },
-      text: { color: '#ffffff' },
+      content: { backgroundColor: "#2563EB" },
+      text: { color: "#ffffff" },
     },
   },
   success: {
     text: {
       content: {},
-      text: { color: '#16A34A' },
+      text: { color: "#159A78" },
     },
     outlined: {
       content: {
         borderWidth: 1,
-        borderColor: '#16A34A',
+        borderColor: "#159A78",
         // backgroundColor: '#DCFCE7',
       },
-      text: { color: '#16A34A' },
+      text: { color: "#159A78" },
     },
     contained: {
-      content: { backgroundColor: '#16A34A' },
-      text: { color: '#ffffff' },
+      content: { backgroundColor: "#159A78" },
+      text: { color: "#ffffff" },
     },
   },
   error: {
     text: {
       content: {},
-      text: { color: '#DC2626' },
+      text: { color: "#DC2626" },
     },
     outlined: {
       content: {
         borderWidth: 1,
-        borderColor: '#DC2626',
+        borderColor: "#DC2626",
         // backgroundColor: '#fed6d6',
       },
-      text: { color: '#DC2626' },
+      text: { color: "#DC2626" },
     },
     contained: {
-      content: { backgroundColor: '#DC2626' },
-      text: { color: '#ffffff' },
+      content: { backgroundColor: "#DC2626" },
+      text: { color: "#ffffff" },
     },
   },
 };
 
-const Button = ({ label, size = 'normal', color = 'primary', variant = 'contained', fullWidth, style, ...rest }: ButtonProps) => {
+const Button = ({ label, size = "normal", color = "primary", variant = "contained", fullWidth, style, textStyle, ...rest }: ButtonProps) => {
   const variantStyles = colors[color][variant];
 
   return (
@@ -112,8 +113,9 @@ const Button = ({ label, size = 'normal', color = 'primary', variant = 'containe
         fullWidth ? { flex: 1 } : {},
         { ...style },
       ]}
-      {...rest}>
-      <Text style={[styles.newTransactionButtonText, sizes[size].text, variantStyles.text]}>{label}</Text>
+      {...rest}
+    >
+      <Text style={[styles.newTransactionButtonText, sizes[size].text, variantStyles.text, textStyle]}>{label}</Text>
     </Pressable>
   );
 };
@@ -122,11 +124,11 @@ export default Button;
 
 const styles = StyleSheet.create({
   newTransactionButton: {
-    alignItems: 'center',
-    backgroundColor: 'transparent',
+    alignItems: "center",
+    backgroundColor: "transparent",
   },
   newTransactionButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
+    color: "#FFFFFF",
+    fontWeight: "700",
   },
 });

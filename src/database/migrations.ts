@@ -5,31 +5,56 @@ export async function runMigrations(db: SQLiteDatabase) {
 
   const currentVersion = result?.user_version ?? 0;
 
-  if (currentVersion < 1) {
-    await db.execAsync(`
-      BEGIN;
+  if (currentVersion >= 1) return;
 
-      CREATE TABLE categories (
+  await db.execAsync("BEGIN TRANSACTION");
+
+  try {
+    await db.execAsync(`
+      -- BILLETERAS
+      CREATE TABLE wallets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
-        type TEXT NOT NULL
-          CHECK(type IN ('income', 'expense')),
+        description TEXT,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
 
+      -- CATEGORÍAS
+      CREATE TABLE categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        wallet_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL CHECK(type IN ('income', 'expense')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+        FOREIGN KEY (wallet_id)
+          REFERENCES wallets(id)
+          ON DELETE RESTRICT,
+
+        UNIQUE(wallet_id, name, type)
+      );
+
+      -- REGLAS RECURRENTES Y CUENTAS ÚNICAS
       CREATE TABLE recurring_rules (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        wallet_id INTEGER NOT NULL,
         type TEXT NOT NULL CHECK(type IN ('income', 'expense')),
         name TEXT NOT NULL,
         amount INTEGER NOT NULL CHECK(amount > 0),
         start_date TEXT NOT NULL,
         due_day INTEGER NOT NULL CHECK(due_day BETWEEN 1 AND 31),
-        frequency TEXT NOT NULL DEFAULT 'monthly' CHECK(frequency IN ('monthly', 'once')),
+        frequency TEXT NOT NULL DEFAULT 'monthly'
+          CHECK(frequency IN ('monthly', 'once')),
         active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
         notes TEXT,
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+        FOREIGN KEY (wallet_id)
+          REFERENCES wallets(id)
+          ON DELETE RESTRICT
       );
 
+      -- OBLIGACIONES GENERADAS
       CREATE TABLE obligations (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         recurring_rule_id INTEGER NOT NULL,
@@ -45,8 +70,10 @@ export async function runMigrations(db: SQLiteDatabase) {
         UNIQUE(recurring_rule_id, period)
       );
 
+      -- MOVIMIENTOS
       CREATE TABLE transactions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        wallet_id INTEGER NOT NULL,
         type TEXT NOT NULL CHECK(type IN ('income', 'expense')),
         description TEXT NOT NULL,
         amount INTEGER NOT NULL CHECK(amount > 0),
@@ -55,6 +82,10 @@ export async function runMigrations(db: SQLiteDatabase) {
         obligation_id INTEGER,
         notes TEXT,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+        FOREIGN KEY (wallet_id)
+          REFERENCES wallets(id)
+          ON DELETE RESTRICT,
 
         FOREIGN KEY (category_id)
           REFERENCES categories(id)
@@ -65,21 +96,31 @@ export async function runMigrations(db: SQLiteDatabase) {
           ON DELETE RESTRICT
       );
 
-      CREATE INDEX idx_transactions_date
-        ON transactions(date);
+      -- ÍNDICES
+      CREATE INDEX idx_categories_wallet
+        ON categories(wallet_id);
 
-      CREATE INDEX idx_transactions_type
-        ON transactions(type);
+      CREATE INDEX idx_rules_wallet
+        ON recurring_rules(wallet_id);
 
       CREATE INDEX idx_obligations_rule_period
         ON obligations(recurring_rule_id, period);
 
+      CREATE INDEX idx_transactions_wallet_date
+        ON transactions(wallet_id, date DESC, id DESC);
+
+      CREATE INDEX idx_transactions_category
+        ON transactions(category_id);
+
       CREATE INDEX idx_transactions_obligation
         ON transactions(obligation_id);
-
-      PRAGMA user_version = 1;
-
-      COMMIT;
     `);
+
+    await db.execAsync("PRAGMA user_version = 1");
+
+    await db.execAsync("COMMIT");
+  } catch (error) {
+    await db.execAsync("ROLLBACK").catch(() => {});
+    throw error;
   }
 }

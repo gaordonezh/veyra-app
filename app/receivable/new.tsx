@@ -1,35 +1,32 @@
 import { useState } from "react";
 import { Alert } from "react-native";
 import { useRouter } from "expo-router";
-
-import { createReceivable, CreateReceivableData } from "../../src/services/receivable.service";
-import PayableForm from "@/components/PayableForm";
+import { createReceivable, type CreateReceivableData } from "../../src/services/receivable.service";
+import RecurrentTransactionForm from "@/src/components/RecurrentTransactionForm";
 
 export default function NewReceivableScreen() {
   const router = useRouter();
 
-  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(false);
 
-  async function handleSave(fields: CreateReceivableData) {
+  async function handleSubmit(wallet: number, record: CreateReceivableData) {
     try {
-      setSaving(true);
+      setLoading(true);
 
-      await createReceivable(fields);
+      await createReceivable(wallet, record);
 
-      Alert.alert("Registrado", "La persona se agregó a Por cobrar.");
-      router.back();
+      Alert.alert("Listo", "La cuenta por cobrar fue creada", [
+        {
+          text: "Aceptar",
+          onPress: () => router.back(),
+        },
+      ]);
     } catch (error) {
-      Alert.alert("No se pudo guardar", error instanceof Error ? error.message : "Ocurrió un error.");
+      Alert.alert("Error", error instanceof Error ? error.message : "No se pudo crear la cuenta");
     } finally {
-      setSaving(false);
+      setLoading(false);
     }
   }
 
-  return (
-    <PayableForm
-      handleSave={handleSave}
-      loading={saving}
-      header={{ title: "Nueva cuenta por cobrar", subtitle: "Registra a una persona que debe pagarte mensualmente." }}
-    />
-  );
+  return <RecurrentTransactionForm onSave={handleSubmit} loading={loading} />;
 }

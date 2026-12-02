@@ -1,191 +1,80 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet } from "react-native";
+import { Alert, StyleSheet, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 
-import { getReceivables, type Receivable } from "../../src/services/receivable.service";
+import { useWallet } from "../../src/contexts/WalletContext";
+import { getReceivables, type ReceivableItem } from "../../src/services/receivable.service";
 import { formatMoney } from "../../src/utils/money";
-import { Text, View } from "@/components/Themed";
-import Button from "@/components/Button";
-import ResumeCard from "@/components/ResumeCard";
+import HeaderTitle from "@/src/components/HeaderTitle";
+import Button from "@/src/components/Button";
+import Card from "@/src/components/Card";
+import RecurrentTransactionList from "@/src/components/RecurrentTransactionList";
 
 export default function ReceivablesScreen() {
   const router = useRouter();
+  const { activeWallet } = useWallet();
 
-  const [items, setItems] = useState<Receivable[]>([]);
+  const [items, setItems] = useState<ReceivableItem[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const loadData = useCallback(async () => {
+  const loadItems = useCallback(async () => {
+    if (!activeWallet) return;
+
     try {
-      const data = await getReceivables();
-      setItems(data);
+      setLoading(true);
+      const result = await getReceivables(activeWallet.id);
+      setItems(result);
     } catch (error) {
-      console.error(error);
-      Alert.alert("Error", "No se pudieron cargar las cuentas por cobrar.");
+      Alert.alert("Error", error instanceof Error ? error.message : "No se pudieron cargar las cuentas por cobrar");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeWallet]);
 
   useFocusEffect(
     useCallback(() => {
-      loadData();
-    }, [loadData]),
+      loadItems();
+    }, [loadItems]),
   );
 
-  function openDetails(id: number) {
-    router.push({
-      pathname: "/receivable/[id]",
-      params: { id: String(id) },
-    });
-  }
+  if (!activeWallet) return null;
 
-  function openNew() {
-    router.push("/receivable/new");
-  }
-
-  const totalPending = items.reduce((total, item) => total + item.total_pending, 0);
+  const pendingTotal = items.reduce((total, item) => total + item.amount_pending, 0);
+  const paidTotal = items.reduce((total, item) => total + item.amount_paid, 0);
+  const pendingCount = items.filter((item) => item.status !== "paid").length;
 
   return (
-    <View style={styles.container}>
+    <View style={styles.screen}>
       <View style={styles.header}>
-        <View>
-          <Text style={styles.title}>Por cobrar</Text>
-          <Text style={styles.subtitle}>Dinero que otras personas deben pagarte</Text>
-        </View>
+        <HeaderTitle helper={activeWallet.name} title="Por cobrar" />
 
-        <Button label="+ Nuevo" onPress={openNew} />
+        <Button label="+ Agregar" onPress={() => router.push("/receivable/new")} variant="outlined" />
       </View>
 
-      <ResumeCard
-        helper="Total pendiente por cobrar"
-        title={formatMoney(totalPending)}
-        divider={false}
-        details={[`${items.length} ${items.length === 1 ? "cuenta activa" : "cuentas activas"}`]}
+      <Card
+        helper="Total pendientes por cobrar"
+        title={formatMoney(pendingTotal)}
+        list={[
+          { label: "Pendientes", value: formatMoney(pendingCount) },
+          { label: "Cobrado", value: formatMoney(paidTotal) },
+        ]}
       />
 
-      <Text style={styles.sectionTitle}>Lista de pendientes</Text>
-
-      {loading ? (
-        <ActivityIndicator style={styles.loader} color="#2563EB" size="large" />
-      ) : (
-        <FlatList
-          data={items}
-          keyExtractor={(item) => String(item.id)}
-          contentContainerStyle={items.length === 0 ? styles.emptyList : styles.list}
-          renderItem={({ item }) => (
-            <Pressable style={styles.personCard} onPress={() => openDetails(item.id)}>
-              <View style={styles.personInfo}>
-                <Text style={styles.personName}>{item.name}</Text>
-                <Text style={styles.personDetail}>Cuota mensual: {formatMoney(item.amount)}</Text>
-                <Text style={styles.personDetail}>Vence cada día {item.due_day}</Text>
-              </View>
-
-              <View style={styles.pendingInfo}>
-                <Text style={styles.pendingLabel}>Pendiente</Text>
-                <Text style={styles.pendingAmount}>{formatMoney(item.total_pending)}</Text>
-              </View>
-            </Pressable>
-          )}
-          ListEmptyComponent={
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>Todavía no tienes cuentas por cobrar</Text>
-              <Text style={styles.emptyDescription}>Agrega a una persona para comenzar a controlar sus pagos mensuales.</Text>
-              <Button fullWidth size="large" label="Agregar primera cuenta" onPress={openNew} />
-            </View>
-          }
-        />
-      )}
+      <RecurrentTransactionList data={items} loading={loading} path="receivable" />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
     padding: 20,
+    gap: 16,
+    flexDirection: "column",
   },
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 22,
-    gap: 10,
-  },
-  title: {
-    fontSize: 25,
-    fontWeight: "700",
-  },
-  subtitle: {
-    color: "#64748B",
-    fontSize: 12,
-    marginTop: 5,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    marginBottom: 14,
-  },
-  list: {
-    paddingBottom: 30,
-  },
-  personCard: {
-    borderRadius: 13,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    padding: 16,
-    marginBottom: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-  personInfo: {
-    flex: 1,
-  },
-  personName: {
-    fontSize: 16,
-    fontWeight: "700",
-    marginBottom: 7,
-  },
-  personDetail: {
-    color: "#64748B",
-    fontSize: 12,
-    marginTop: 3,
-  },
-  pendingInfo: {
-    alignItems: "flex-end",
-  },
-  pendingLabel: {
-    color: "#64748B",
-    fontSize: 11,
-    marginBottom: 5,
-  },
-  pendingAmount: {
-    color: "#DC2626",
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  loader: {
-    marginTop: 40,
-  },
-  emptyList: {
-    flexGrow: 1,
-  },
-  emptyCard: {
-    padding: 22,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-  },
-  emptyTitle: {
-    fontWeight: "700",
-    fontSize: 15,
-    marginBottom: 8,
-  },
-  emptyDescription: {
-    color: "#64748B",
-    fontSize: 13,
-    lineHeight: 20,
-    marginBottom: 16,
   },
 });

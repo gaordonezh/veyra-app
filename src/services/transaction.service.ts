@@ -1,130 +1,137 @@
 import { getDatabase } from "../database/database";
-
 import {
-  getAllTransactions,
-  getTransactionById,
-  insertTransaction,
-  updateTransaction as updateTransactionRepository,
-  removeTransaction,
+  createTransaction as createTransactionRepository,
+  getTransactions as getTransactionsRepository,
+  getTransactionById as getTransactionByIdRepository,
+  type TransactionFilters,
+  type TransactionListItem,
+  deleteTransactionRecord,
+  updateTransactionRecord,
 } from "../repositories/transaction.repository";
-
-import type {
-  CreateTransactionData,
-  UpdateTransactionData,
-} from "../repositories/transaction.repository";
-
-import type { Transaction } from "../types";
 import { toCents } from "../utils/money";
+import type { TransactionType } from "../types";
 
-export async function getTransactions(): Promise<Transaction[]> {
-  const db = await getDatabase();
+export type { TransactionFilters, TransactionListItem };
 
-  return getAllTransactions(db);
-}
-
-export async function getTransaction(id: number): Promise<Transaction | null> {
-  const db = await getDatabase();
-
-  return getTransactionById(db, id);
-}
-
-export async function createTransaction(data: {
-  type: "income" | "expense";
+export interface CreateTransactionData {
+  type: TransactionType;
   description: string;
   amount: number;
   date: string;
+  categoryId?: number | null;
   notes?: string;
-}): Promise<number> {
-  const description = data.description.trim();
-
-  if (!description) {
-    throw new Error("Debes ingresar una descripción.");
-  }
-
-  if (!data.date) {
-    throw new Error("Debes seleccionar una fecha.");
-  }
-
-  const amount = toCents(data.amount);
-
-  const db = await getDatabase();
-
-  const transactionData: CreateTransactionData = {
-    type: data.type,
-    description,
-    amount,
-    date: data.date,
-    notes: data.notes?.trim() || null,
-  };
-
-  return insertTransaction(db, transactionData);
 }
 
-export async function updateTransaction(
-  id: number,
-  data: {
-    type: "income" | "expense";
-    description: string;
-    amount: number;
-    date: string;
-    notes?: string;
-  },
-): Promise<void> {
+function isValidDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+
+  if (!match) return false;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+export async function createTransaction(walletId: number, data: CreateTransactionData): Promise<number> {
   const description = data.description.trim();
 
   if (!description) {
     throw new Error("Debes ingresar una descripción.");
   }
 
-  if (!data.date) {
-    throw new Error("Debes seleccionar una fecha.");
+  if (!["income", "expense"].includes(data.type)) {
+    throw new Error("El tipo de movimiento no es válido.");
+  }
+
+  if (!isValidDate(data.date)) {
+    throw new Error("La fecha del movimiento no es válida.");
+  }
+
+  const amount = toCents(data.amount);
+
+  if (data.categoryId !== undefined && data.categoryId !== null && (!Number.isInteger(data.categoryId) || data.categoryId <= 0)) {
+    throw new Error("La categoría seleccionada no es válida.");
+  }
+
+  const db = await getDatabase();
+
+  return createTransactionRepository(db, {
+    walletId,
+    type: data.type,
+    description,
+    amount,
+    date: data.date,
+    categoryId: data.categoryId ?? null,
+    notes: data.notes?.trim() || null,
+  });
+}
+
+export async function getTransactions(walletId: number, filters: TransactionFilters = {}): Promise<TransactionListItem[]> {
+  const db = await getDatabase();
+
+  return getTransactionsRepository(db, walletId, filters);
+}
+
+export async function getTransactionById(walletId: number, transactionId: number): Promise<TransactionListItem | null> {
+  const db = await getDatabase();
+
+  return getTransactionByIdRepository(db, walletId, transactionId);
+}
+
+export interface UpdateTransactionData {
+  type: TransactionType;
+  description: string;
+  amount: number; // Soles
+  date: string;
+  categoryId?: number | null;
+  notes?: string;
+}
+
+export async function updateTransaction(walletId: number, transactionId: number, data: UpdateTransactionData): Promise<void> {
+  const description = data.description.trim();
+
+  if (!description) {
+    throw new Error("Ingresa una descripción.");
+  }
+
+  if (!["income", "expense"].includes(data.type)) {
+    throw new Error("El tipo de movimiento no es válido.");
+  }
+
+  if (!isValidDate(data.date)) {
+    throw new Error("La fecha no es válida.");
   }
 
   const amount = toCents(data.amount);
 
   const db = await getDatabase();
 
-  const existingTransaction = await getTransactionById(db, id);
-
-  if (!existingTransaction) {
-    throw new Error("El movimiento no existe.");
-  }
-
-  if (existingTransaction.obligation_id !== null) {
-    throw new Error(
-      "Este movimiento pertenece a un pago de una cuota y no puede editarse desde Movimientos.",
-    );
-  }
-
-  const transactionData: UpdateTransactionData = {
+  const updated = await updateTransactionRecord(db, {
+    walletId,
+    transactionId,
     type: data.type,
     description,
     amount,
     date: data.date,
+    categoryId: data.categoryId ?? null,
     notes: data.notes?.trim() || null,
-  };
-
-  const updated = await updateTransactionRepository(db, id, transactionData);
+  });
 
   if (!updated) {
-    throw new Error("No se pudo actualizar el movimiento.");
+    throw new Error("No se pudo actualizar el movimiento. Puede que no exista o esté vinculado a un pago de obligación.");
   }
 }
 
-export async function deleteTransaction(id: number): Promise<void> {
+export async function deleteTransaction(walletId: number, transactionId: number): Promise<void> {
   const db = await getDatabase();
 
-  const existingTransaction = await getTransactionById(db, id);
+  const deleted = await deleteTransactionRecord(db, walletId, transactionId);
 
-  if (!existingTransaction) {
-    throw new Error("El movimiento no existe.");
+  if (!deleted) {
+    throw new Error("No se pudo eliminar el movimiento. Puede que no exista o esté vinculado a un pago de obligación.");
   }
-
-  if (existingTransaction.obligation_id !== null) {
-    throw new Error(
-      "Este movimiento pertenece a un pago de una cuota y no puede eliminarse desde Movimientos.",
-    );
-  }
-
-  await removeTransaction(db, id);
 }

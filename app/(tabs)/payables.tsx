@@ -1,205 +1,84 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 
-import { getPayables, type Payable } from "../../src/services/payable.service";
+import { useWallet } from "../../src/contexts/WalletContext";
+import { getPayables, type PayableItem } from "../../src/services/payable.service";
 import { formatMoney } from "../../src/utils/money";
-import { Text, View } from "@/components/Themed";
-import Button from "@/components/Button";
-import ResumeCard from "@/components/ResumeCard";
+import HeaderTitle from "@/src/components/HeaderTitle";
+import Button from "@/src/components/Button";
+import Card from "@/src/components/Card";
+import RecurrentTransactionList from "@/src/components/RecurrentTransactionList";
+import { Alert, StyleSheet } from "react-native";
+import { View } from "@/src/components/Themed";
 
 export default function PayablesScreen() {
   const router = useRouter();
+  const { activeWallet } = useWallet();
 
-  const [items, setItems] = useState<Payable[]>([]);
+  const [items, setItems] = useState<PayableItem[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const loadData = useCallback(async () => {
+  const loadItems = useCallback(async () => {
+    if (!activeWallet) return;
+
     try {
-      const data = await getPayables();
-      setItems(data);
+      setLoading(true);
+      const result = await getPayables(activeWallet.id);
+      setItems(result);
     } catch (error) {
-      console.error(error);
-      Alert.alert("Error", "No se pudieron cargar las cuentas por pagar.");
+      Alert.alert("Error", error instanceof Error ? error.message : "No se pudieron cargar las cuentas por pagar.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeWallet]);
 
   useFocusEffect(
     useCallback(() => {
-      loadData();
-    }, [loadData]),
+      loadItems();
+    }, [loadItems]),
   );
 
-  function openDetails(id: number) {
-    router.push({
-      pathname: "/payable/[id]",
-      params: { id: String(id) },
-    });
-  }
+  if (!activeWallet) return null;
 
-  function openNew() {
-    router.push("/payable/new");
-  }
+  const pendingTotal = items.reduce((total, item) => total + item.amount_pending, 0);
 
-  const totalPending = items.reduce((total, item) => total + item.total_pending, 0);
+  const paidTotal = items.reduce((total, item) => total + item.amount_paid, 0);
+
+  const pendingCount = items.filter((item) => item.status !== "paid").length;
 
   return (
-    <View style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.headerInfo}>
-          <Text style={styles.title}>Por pagar</Text>
-          <Text style={styles.subtitle}>Tus obligaciones y pagos mensuales</Text>
-        </View>
+    <View style={styles.screen}>
+      <View transparent style={styles.header}>
+        <HeaderTitle helper={activeWallet.name} title="Por pagar" />
 
-        <Button label="+ Nuevo" onPress={openNew} />
+        <Button label="+ Agregar" onPress={() => router.push("/payable/new")} variant="outlined" />
       </View>
 
-      <ResumeCard
-        helper="Total pendiente por pagar"
-        title={formatMoney(totalPending)}
-        divider={false}
-        details={[`${items.length} ${items.length === 1 ? "pago activo" : "pagos activos"}`]}
+      <Card
+        helper="Total pendientes por pagar"
+        title={formatMoney(pendingTotal)}
+        list={[
+          { label: "Pagado", value: formatMoney(paidTotal) },
+          { label: "Obligaciones pendientes", value: formatMoney(pendingCount) },
+        ]}
       />
 
-      <Text style={styles.sectionTitle}>Pagos fijos</Text>
-
-      {loading ? (
-        <ActivityIndicator style={styles.loader} color="#2563EB" size="large" />
-      ) : (
-        <FlatList
-          data={items}
-          keyExtractor={(item) => String(item.id)}
-          contentContainerStyle={items.length === 0 ? styles.emptyList : styles.list}
-          renderItem={({ item }) => (
-            <Pressable style={styles.paymentCard} onPress={() => openDetails(item.id)}>
-              <View style={styles.paymentInfo}>
-                <Text style={styles.paymentName}>{item.name}</Text>
-                <Text style={styles.paymentDetail}>Cuota mensual: {formatMoney(item.amount)}</Text>
-                <Text style={styles.paymentDetail}>Vence cada día {item.due_day}</Text>
-              </View>
-
-              <View style={styles.pendingInfo}>
-                <Text style={styles.pendingLabel}>Pendiente</Text>
-                <Text style={styles.pendingAmount}>{formatMoney(item.total_pending)}</Text>
-              </View>
-            </Pressable>
-          )}
-          ListEmptyComponent={
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>Todavía no tienes pagos fijos</Text>
-              <Text style={styles.emptyDescription}>Agrega alquileres, servicios, préstamos u otras obligaciones mensuales.</Text>
-              <Button fullWidth size="large" label="Agregar primer pago" onPress={openNew} />
-            </View>
-          }
-        />
-      )}
+      <RecurrentTransactionList data={items} loading={loading} path="payable" />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
     padding: 20,
+    // backgroundColor: "#F5F6F8",
+    gap: 16,
+    flexDirection: "column",
   },
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 22,
-    gap: 10,
-  },
-  headerInfo: {
-    flex: 1,
-  },
-  title: {
-    fontSize: 25,
-    fontWeight: "700",
-  },
-  subtitle: {
-    color: "#64748B",
-    fontSize: 12,
-    marginTop: 5,
-  },
-  addButton: {
-    backgroundColor: "#2563EB",
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-  },
-  addButtonText: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-    fontSize: 13,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    marginBottom: 14,
-  },
-  list: {
-    paddingBottom: 30,
-  },
-  paymentCard: {
-    borderRadius: 13,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    padding: 16,
-    marginBottom: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-  paymentInfo: {
-    flex: 1,
-  },
-  paymentName: {
-    fontSize: 16,
-    fontWeight: "700",
-    marginBottom: 7,
-  },
-  paymentDetail: {
-    color: "#64748B",
-    fontSize: 12,
-    marginTop: 3,
-  },
-  pendingInfo: {
-    alignItems: "flex-end",
-  },
-  pendingLabel: {
-    color: "#64748B",
-    fontSize: 11,
-    marginBottom: 5,
-  },
-  pendingAmount: {
-    color: "#DC2626",
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  loader: {
-    marginTop: 40,
-  },
-  emptyList: {
-    flexGrow: 1,
-  },
-  emptyCard: {
-    padding: 22,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-  },
-  emptyTitle: {
-    fontWeight: "700",
-    fontSize: 15,
-    marginBottom: 8,
-  },
-  emptyDescription: {
-    color: "#64748B",
-    fontSize: 13,
-    lineHeight: 20,
-    marginBottom: 16,
   },
 });

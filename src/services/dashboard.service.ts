@@ -1,85 +1,109 @@
 import { getDatabase } from "../database/database";
+import type { TransactionListItem } from "../repositories/transaction.repository";
 
 export interface DashboardSummary {
   balance: number;
-  monthlyIncome: number;
-  monthlyExpense: number;
-  recentTransactions: {
-    id: number;
-    type: "income" | "expense";
-    description: string;
-    amount: number;
-    date: string;
-  }[];
+  totalIncome: number;
+  totalExpense: number;
+  monthIncome: number;
+  monthExpense: number;
+  recentTransactions: TransactionListItem[];
 }
 
-export async function getDashboardSummary(): Promise<DashboardSummary> {
-  const db = await getDatabase();
-
+function getCurrentMonthRange() {
   const now = new Date();
 
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, "0");
 
-  const monthStart = `${year}-${month}-01`;
+  return {
+    start: `${year}-${month}-01`,
+    end: `${year}-${month}-31`,
+  };
+}
 
-  const nextMonthDate = new Date(year, now.getMonth() + 1, 1);
-  const nextMonth = `${nextMonthDate.getFullYear()}-${String(
-    nextMonthDate.getMonth() + 1,
-  ).padStart(2, "0")}-01`;
+export async function getDashboardSummary(walletId: number): Promise<DashboardSummary> {
+  const db = await getDatabase();
+  const { start, end } = getCurrentMonthRange();
 
   const totals = await db.getFirstAsync<{
-    balance: number;
-    monthlyIncome: number;
-    monthlyExpense: number;
+    total_income: number;
+    total_expense: number;
+    month_income: number;
+    month_expense: number;
   }>(
     `SELECT
       COALESCE(
-        SUM(CASE
-          WHEN type = 'income' THEN amount
-          WHEN type = 'expense' THEN -amount
-          ELSE 0
-        END), 0
-      ) AS balance,
+        SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END),
+        0
+      ) AS total_income,
 
       COALESCE(
-        SUM(CASE
-          WHEN type = 'income'
-            AND date >= ? AND date < ?
-          THEN amount
-          ELSE 0
-        END), 0
-      ) AS monthlyIncome,
+        SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END),
+        0
+      ) AS total_expense,
 
       COALESCE(
-        SUM(CASE
-          WHEN type = 'expense'
-            AND date >= ? AND date < ?
-          THEN amount
-          ELSE 0
-        END), 0
-      ) AS monthlyExpense
+        SUM(
+          CASE
+            WHEN type = 'income' AND date >= ? AND date <= ?
+            THEN amount ELSE 0
+          END
+        ),
+        0
+      ) AS month_income,
 
-    FROM transactions`,
-    monthStart,
-    nextMonth,
-    monthStart,
-    nextMonth,
+      COALESCE(
+        SUM(
+          CASE
+            WHEN type = 'expense' AND date >= ? AND date <= ?
+            THEN amount ELSE 0
+          END
+        ),
+        0
+      ) AS month_expense
+
+    FROM transactions
+    WHERE wallet_id = ?`,
+    start,
+    end,
+    start,
+    end,
+    walletId,
   );
 
-  const recentTransactions = await db.getAllAsync<
-    DashboardSummary["recentTransactions"][number]
-  >(
-    `SELECT id, type, description, amount, date
-     FROM transactions
-     ORDER BY created_at DESC, id DESC
-     LIMIT 5`,
+  const recentTransactions = await db.getAllAsync<TransactionListItem>(
+    `SELECT
+      t.id,
+      t.wallet_id,
+      t.type,
+      t.description,
+      t.amount,
+      t.date,
+      t.category_id,
+      c.name AS category_name,
+      t.obligation_id,
+      t.notes,
+      t.created_at
+    FROM transactions t
+    LEFT JOIN categories c
+      ON c.id = t.category_id
+      AND c.wallet_id = t.wallet_id
+    WHERE t.wallet_id = ?
+    ORDER BY t.date DESC, t.id DESC
+    LIMIT 5`,
+    walletId,
   );
+
+  const totalIncome = Number(totals?.total_income ?? 0);
+  const totalExpense = Number(totals?.total_expense ?? 0);
 
   return {
-    balance: totals?.balance ?? 0,
-    monthlyIncome: totals?.monthlyIncome ?? 0,
-    monthlyExpense: totals?.monthlyExpense ?? 0,
+    balance: totalIncome - totalExpense,
+    totalIncome,
+    totalExpense,
+    monthIncome: Number(totals?.month_income ?? 0),
+    monthExpense: Number(totals?.month_expense ?? 0),
     recentTransactions,
   };
 }

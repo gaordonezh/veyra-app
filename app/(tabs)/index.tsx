@@ -1,265 +1,131 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Alert, ScrollView, StyleSheet } from "react-native";
-import { useFocusEffect, useRouter } from "expo-router";
-
+import { ActivityIndicator, StyleSheet, TouchableOpacity } from "react-native";
+import { useFocusEffect, router } from "expo-router";
+import { useWallet } from "../../src/contexts/WalletContext";
 import { getDashboardSummary, type DashboardSummary } from "../../src/services/dashboard.service";
-import { formatMoney } from "../../src/utils/money";
-import { Text, View } from "@/components/Themed";
-import Button from "@/components/Button";
+import { formatMoney } from "@/src/utils/money";
+import Card from "@/src/components/Card";
+import CardList from "@/src/components/CardList";
+import TransactionList from "@/src/components/TransactionList";
+import HeaderTitle from "@/src/components/HeaderTitle";
+import Button from "@/src/components/Button";
+import { Text, View } from "@/src/components/Themed";
 
-const initialSummary: DashboardSummary = {
-  balance: 0,
-  monthlyIncome: 0,
-  monthlyExpense: 0,
-  recentTransactions: [],
-};
+export default function DashboardScreen() {
+  const { activeWallet, clearWallet } = useWallet();
 
-function formatDate(date: string) {
-  const parsedDate = new Date(`${date}T00:00:00`);
-
-  return parsedDate.toLocaleDateString("es-PE", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-}
-
-export default function HomeScreen() {
-  const router = useRouter();
-
-  const [summary, setSummary] = useState<DashboardSummary>(initialSummary);
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const loadSummary = useCallback(async () => {
+  const monthBalance = summary ? summary.monthIncome - summary.monthExpense : 0;
+
+  const loadDashboard = useCallback(async () => {
+    if (!activeWallet) return;
+
     try {
-      const data = await getDashboardSummary();
-      setSummary(data);
+      setLoading(true);
+      const result = await getDashboardSummary(activeWallet.id);
+      setSummary(result);
     } catch (error) {
-      console.error("Error al cargar el resumen:", error);
-      Alert.alert("Error", "No se pudo cargar el resumen financiero.");
+      console.error("Error cargando dashboard:", error);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeWallet]);
 
   useFocusEffect(
     useCallback(() => {
-      loadSummary();
-    }, [loadSummary]),
+      loadDashboard();
+    }, [loadDashboard]),
   );
 
-  function handleNewTransaction() {
-    router.push("/transaction/new");
+  function changeWallet() {
+    clearWallet();
+    // router.replace("/");
+  }
+
+  if (loading || !summary) {
+    return <ActivityIndicator style={{ flex: 1 }} size="large" />;
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-      <View transparent style={styles.header}>
-        <Text style={styles.greeting}>Tu dinero, bajo control</Text>
-        <Text style={styles.title}>Resumen financiero</Text>
+    <View style={[styles.container, styles.content]}>
+      <View style={styles.header}>
+        <HeaderTitle title="Mi Billetera" helper={activeWallet?.name ?? "Billetera"} />
+        <Button label="Cambiar" onPress={changeWallet} variant="text" />
       </View>
 
-      <View style={styles.balanceCard}>
-        <Text style={styles.balanceLabel}>Balance disponible</Text>
+      <Card
+        helper="Balance disponible"
+        title={formatMoney(summary.balance)}
+        list={[
+          { label: "Ingresos", value: formatMoney(summary.totalIncome) },
+          { label: "Gastos", value: formatMoney(summary.totalExpense) },
+        ]}
+      />
 
-        {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.balanceAmount}>{formatMoney(summary.balance)}</Text>}
+      <Text style={styles.sectionTitle}>Resumen mensual</Text>
 
-        <Text style={styles.balanceDescription}>Dinero realmente recibido menos dinero realmente pagado</Text>
-      </View>
+      <CardList
+        items={[
+          { label: "Ingresos", value: `+ ${formatMoney(summary.monthIncome)}` },
+          { label: "Gastos", value: `- ${formatMoney(summary.monthExpense)}` },
+          { label: "Balance", value: `${monthBalance >= 0 ? "+" : "-"} ${formatMoney(Math.abs(monthBalance))}` },
+        ]}
+      />
 
-      <Text style={styles.sectionTitle}>Este mes</Text>
-
-      <View transparent style={styles.monthlyCards}>
-        <View style={styles.monthlyCard}>
-          <Text style={styles.cardLabel}>Ingresos</Text>
-          <Text style={styles.incomeAmount}>{loading ? "..." : formatMoney(summary.monthlyIncome)}</Text>
-        </View>
-
-        <View style={styles.monthlyCard}>
-          <Text style={styles.cardLabel}>Gastos</Text>
-          <Text style={styles.expenseAmount}>{loading ? "..." : formatMoney(summary.monthlyExpense)}</Text>
-        </View>
-      </View>
-
-      <Text style={styles.sectionTitle}>Accesos rápidos</Text>
-
-      <Button label="+ Registrar movimiento" onPress={handleNewTransaction} />
-
-      <View transparent style={styles.recentHeader}>
+      <View style={styles.sectionHeader}>
         <Text style={styles.sectionTitle}>Movimientos recientes</Text>
 
-        <Button label="Ver todos" color="primary" size="normal" variant="text" onPress={() => router.push("/transactions")} />
+        <TouchableOpacity onPress={() => router.push("/(tabs)/transactions")}>
+          <Text style={styles.seeAll}>Ver todos</Text>
+        </TouchableOpacity>
       </View>
 
-      {loading ? (
-        <ActivityIndicator style={styles.loader} color="#2563EB" />
-      ) : summary.recentTransactions.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <Text style={styles.emptyTitle}>Todavía no tienes movimientos</Text>
-          <Text style={styles.emptyDescription}>Registra tu primer ingreso o gasto para comenzar a controlar tus finanzas.</Text>
-        </View>
-      ) : (
-        <View style={styles.transactionsCard}>
-          {summary.recentTransactions.map((transaction, index) => {
-            const isIncome = transaction.type === "income";
-
-            return (
-              <View key={transaction.id} style={[styles.transactionRow, index !== summary.recentTransactions.length - 1 && styles.transactionBorder]}>
-                <View style={styles.transactionInfo}>
-                  <Text style={styles.transactionDescription}>{transaction.description}</Text>
-                  <Text style={styles.transactionDate}>{formatDate(transaction.date)}</Text>
-                </View>
-
-                <Text style={[styles.transactionAmount, isIncome ? styles.incomeAmount : styles.expenseAmount]}>
-                  {isIncome ? "+" : "-"}
-                  {formatMoney(transaction.amount)}
-                </Text>
-              </View>
-            );
-          })}
-        </View>
-      )}
-    </ScrollView>
+      <TransactionList fullWidth withResume={false} withFilters={false} transactions={summary.recentTransactions} categories={[]} loading={loading} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    // backgroundColor: "#FFFFFF",
   },
   content: {
-    padding: 20,
-    paddingBottom: 40,
+    padding: 18,
+    paddingBottom: 35,
   },
   header: {
-    marginBottom: 24,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 22,
   },
-  greeting: {
-    fontSize: 14,
-    color: "#64748B",
-    marginBottom: 5,
-  },
-  title: {
-    fontSize: 25,
-    fontWeight: "700",
-  },
-  balanceCard: {
-    backgroundColor: "#172554",
-    borderRadius: 18,
-    padding: 22,
-    marginBottom: 28,
-  },
-  balanceLabel: {
-    color: "#CBD5E1",
-    fontSize: 14,
-  },
-  balanceAmount: {
-    color: "#FFFFFF",
-    fontSize: 32,
-    fontWeight: "700",
-    marginTop: 12,
-    marginBottom: 10,
-  },
-  balanceDescription: {
-    color: "#CBD5E1",
-    fontSize: 12,
-    lineHeight: 18,
-  },
+
   sectionTitle: {
     fontSize: 18,
     fontWeight: "700",
-    marginBottom: 8,
+    // color: "#757575",
+    marginTop: 25,
+    marginBottom: 13,
   },
-  monthlyCards: {
-    flexDirection: "row",
-    gap: 12,
-    marginBottom: 28,
+
+  income: {
+    color: "#059669",
   },
-  monthlyCard: {
-    flex: 1,
-    borderRadius: 14,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-  },
-  cardLabel: {
-    color: "#757575",
-    fontSize: 13,
-    marginBottom: 10,
-  },
-  incomeAmount: {
-    color: "#16A34A",
-    fontSize: 18,
-    fontWeight: "700",
-  },
-  expenseAmount: {
+  expense: {
     color: "#DC2626",
-    fontSize: 18,
-    fontWeight: "700",
   },
-  recentHeader: {
+
+  sectionHeader: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    marginTop: 32,
-    marginBottom: 8,
+    justifyContent: "space-between",
   },
   seeAll: {
     color: "#2563EB",
-    fontSize: 13,
     fontWeight: "600",
-    marginBottom: 14,
-  },
-  transactionsCard: {
-    borderRadius: 14,
-    paddingHorizontal: 16,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-  },
-  transactionRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 16,
-    gap: 12,
-  },
-  transactionBorder: {
-    borderBottomWidth: 1,
-    borderBottomColor: "#E2E8F0",
-  },
-  transactionInfo: {
-    flex: 1,
-  },
-  transactionDescription: {
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  transactionDate: {
-    color: "#94A3B8",
-    fontSize: 12,
-    marginTop: 5,
-  },
-  transactionAmount: {
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  emptyCard: {
-    borderRadius: 14,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-  },
-  emptyTitle: {
-    fontSize: 15,
-    fontWeight: "600",
-    marginBottom: 6,
-  },
-  emptyDescription: {
-    color: "#64748B",
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  loader: {
-    marginVertical: 24,
+    marginTop: 25,
   },
 });

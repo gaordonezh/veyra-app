@@ -1,74 +1,67 @@
 import { useEffect, useState } from "react";
-import { Alert } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
-import { CreatePayableData, getPayableDetails, updatePayable } from "../../../src/services/payable.service";
-import PayableForm from "@/components/PayableForm";
-import PreviousLoading from "@/components/PreviousLoading";
+import { useWallet } from "../../../src/contexts/WalletContext";
+import { getPayableRule, PayableRule, updatePayable } from "../../../src/services/payable.service";
+import RecurrentTransactionForm from "@/src/components/RecurrentTransactionForm";
+import { CreateReceivableData } from "@/src/services/receivable.service";
+import PreviousLoading from "@/src/components/PreviousLoading";
+import { Alert } from "react-native";
 
 export default function EditPayableScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { activeWallet } = useWallet();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [recoveredfields, setRecoveredFields] = useState<CreatePayableData>();
+  const [selectedRecord, setSelectedRecord] = useState<null | PayableRule>(null);
 
   useEffect(() => {
-    async function loadPayable() {
+    async function loadRule() {
+      if (!activeWallet || !id) {
+        return;
+      }
+
       try {
-        const details = await getPayableDetails(Number(id));
+        setLoading(true);
 
-        if (!details) {
-          Alert.alert("Error", "No se encontró el pago fijo.", [{ text: "Aceptar", onPress: () => router.back() }]);
-          return;
-        }
-
-        setRecoveredFields({
-          name: details.name,
-          amount: Number((details.amount / 100).toFixed(2)),
-          startDate: details.start_date,
-          dueDay: details.due_day,
-          notes: details.notes ?? "",
-        });
+        const rule = await getPayableRule(activeWallet.id, Number(id));
+        setSelectedRecord(rule);
       } catch (error) {
-        Alert.alert("Error", error instanceof Error ? error.message : "No se pudo cargar el pago fijo.");
+        Alert.alert("Error", error instanceof Error ? error.message : "No se pudo cargar la cuenta por pagar", [
+          { text: "Aceptar", onPress: () => router.back() },
+        ]);
       } finally {
         setLoading(false);
       }
     }
 
-    loadPayable();
-  }, [id, router]);
+    loadRule();
+  }, [activeWallet, id, router]);
 
-  async function handleSave(fields: CreatePayableData) {
+  async function handleSubmit(wallet: number, record: CreateReceivableData) {
     try {
       setSaving(true);
 
-      await updatePayable({
-        ...fields,
-        id: Number(id),
-      });
+      await updatePayable(wallet, Number(id), record);
 
-      Alert.alert("Cambios guardados", "El pago fijo se actualizó correctamente.");
-      router.back();
+      Alert.alert("Cuenta actualizada", "Los cambios se guardaron correctamente", [
+        {
+          text: "Aceptar",
+          onPress: () => router.back(),
+        },
+      ]);
     } catch (error) {
-      Alert.alert("No se pudo guardar", error instanceof Error ? error.message : "Ocurrió un error.");
+      Alert.alert("No se pudo actualizar", error instanceof Error ? error.message : "Ocurrió un error");
     } finally {
       setSaving(false);
     }
   }
 
-  if (loading || !recoveredfields) {
+  if (loading || !selectedRecord) {
     return <PreviousLoading />;
   }
 
-  return (
-    <PayableForm
-      handleSave={handleSave}
-      loading={saving}
-      record={recoveredfields}
-      header={{ title: "Editar pago fijo", subtitle: "Modifica los datos de esta obligación mensual." }}
-    />
-  );
+  return <RecurrentTransactionForm onSave={handleSubmit} loading={saving} data={selectedRecord} />;
 }

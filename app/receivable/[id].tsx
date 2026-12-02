@@ -1,180 +1,81 @@
 import { useCallback, useState } from "react";
-import { Alert, ScrollView, StyleSheet } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
+import { useWallet } from "@/src/contexts/WalletContext";
 import {
-  getReceivableDetails,
+  getReceivables,
+  getReceivablePayments,
   registerReceivablePayment,
-  type ReceivableDetails,
-  type ReceivableObligation,
-} from "../../src/services/receivable.service";
-import { formatMoney } from "../../src/utils/money";
-import { Text, View } from "@/components/Themed";
-import Button from "@/components/Button";
-import RecurrentCard from "@/components/RecurrentCard";
-import ResumeCard from "@/components/ResumeCard";
-import PaymentCard from "@/components/PaymentCard";
-import PreviousLoading from "@/components/PreviousLoading";
+  deleteReceivable,
+  deactivateReceivable,
+  type ReceivableItem,
+  type ReceivablePayment,
+} from "@/src/services/receivable.service";
 
-export default function ReceivableDetailsScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+import PreviousLoading from "@/src/components/PreviousLoading";
+import RecurrentTransactionDetails from "@/src/components/RecurrentTransactionDetails";
+import { Alert } from "react-native";
+
+export default function ReceivableDetailScreen() {
   const router = useRouter();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { activeWallet } = useWallet();
 
-  const [details, setDetails] = useState<ReceivableDetails | null>(null);
+  const [item, setItem] = useState<ReceivableItem | null>(null);
+  const [payments, setPayments] = useState<ReceivablePayment[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedObligation, setSelectedObligation] = useState<ReceivableObligation | null>(null);
-  const [saving, setSaving] = useState(false);
 
-  const loadDetails = useCallback(async () => {
+  const loadData = useCallback(async () => {
+    if (!activeWallet?.id || !id) return;
+
     try {
-      const data = await getReceivableDetails(Number(id));
-      setDetails(data);
+      setLoading(true);
+
+      const receivables = await getReceivables(activeWallet.id);
+
+      const currentItem = receivables.find((receivable) => receivable.id === Number(id));
+
+      setItem(currentItem ?? null);
+
+      if (currentItem) {
+        const paymentHistory = await getReceivablePayments(activeWallet.id, currentItem.id);
+        setPayments(paymentHistory);
+      } else {
+        setPayments([]);
+      }
     } catch (error) {
-      console.error(error);
-      Alert.alert("Error", "No se pudo cargar la cuenta.");
+      console.error("Error al cargar el detalle por cobrar:", error);
+      Alert.alert("Error", "No se pudo cargar la información.");
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [activeWallet?.id, id]);
 
   useFocusEffect(
     useCallback(() => {
-      loadDetails();
-    }, [loadDetails]),
+      loadData();
+    }, [loadData]),
   );
 
-  function openEdit() {
-    router.push({
-      pathname: "/receivable/edit/[id]",
-      params: { id: String(details?.id ?? id) },
-    });
+  function handleEdit() {
+    if (!item || item.active !== 1) return;
+
+    router.push(`/receivable/edit/${item.recurring_rule_id}`);
   }
 
-  async function handlePayment(amount: string) {
-    if (!selectedObligation) return;
-
-    try {
-      setSaving(true);
-
-      await registerReceivablePayment(selectedObligation.id, Number(amount));
-
-      setSelectedObligation(null);
-
-      await loadDetails();
-
-      Alert.alert("Pago registrado", "El abono se registró como un ingreso y actualizó la cuenta.");
-    } catch (error) {
-      Alert.alert("No se pudo registrar el pago", error instanceof Error ? error.message : "Ocurrió un error.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  if (loading) {
+  if (loading || !item) {
     return <PreviousLoading />;
   }
 
-  if (!details) {
-    return (
-      <View style={styles.centered}>
-        <Text style={styles.notFound}>No se encontró esta cuenta.</Text>
-
-        <Button size="small" label="Volver" onPress={() => router.back()} variant="text" />
-      </View>
-    );
-  }
-
-  const totalPending = details.obligations.reduce((total, item) => total + item.amount_pending, 0);
-
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <View transparent style={styles.header}>
-        <View transparent style={styles.headerInfo}>
-          <Text style={styles.title}>{details.name}</Text>
-          <Text style={styles.subtitle}>Cuenta recurrente por cobrar</Text>
-        </View>
-
-        <Button label="Editar" variant="outlined" onPress={openEdit} />
-      </View>
-
-      <ResumeCard
-        helper="Total pendiente"
-        title={formatMoney(totalPending)}
-        divider
-        details={[`Cuota mensual: ${formatMoney(details.amount)}`, `Vencimiento: día ${details.due_day} de cada mes`]}
-      />
-
-      {details.notes ? <ResumeCard helper="Notas" title="" divider={false} details={[details.notes ?? ""]} /> : null}
-
-      {selectedObligation ? (
-        <PaymentCard record={selectedObligation} loading={saving} onCancel={() => setSelectedObligation(null)} onOk={handlePayment} />
-      ) : null}
-
-      <Text style={styles.sectionTitle}>Cuotas mensuales</Text>
-
-      {details.obligations.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <Text style={styles.emptyText}>Todavía no hay cuotas generadas.</Text>
-        </View>
-      ) : (
-        details.obligations.map((obligation, index) => (
-          <RecurrentCard key={index + 1} obligation={obligation} startPayment={() => setSelectedObligation(obligation)} />
-        ))
-      )}
-    </ScrollView>
+    <RecurrentTransactionDetails
+      item={item}
+      payments={payments}
+      onPayment={registerReceivablePayment}
+      onDeactivate={deactivateReceivable}
+      onDelete={deleteReceivable}
+      onEdit={handleEdit}
+      onReload={loadData}
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  content: {
-    padding: 20,
-    paddingBottom: 40,
-  },
-  header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 10,
-    marginBottom: 32,
-  },
-  headerInfo: {
-    flex: 1,
-  },
-  centered: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 20,
-  },
-  title: {
-    fontSize: 25,
-    fontWeight: "700",
-  },
-  subtitle: {
-    fontSize: 13,
-    color: "#64748B",
-    marginTop: 5,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    marginTop: 8,
-    marginBottom: 14,
-  },
-  emptyCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 12,
-    padding: 18,
-  },
-  emptyText: {
-    color: "#64748B",
-  },
-  notFound: {
-    color: "#0F172A",
-    fontSize: 16,
-    marginBottom: 14,
-  },
-});

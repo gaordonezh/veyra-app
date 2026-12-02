@@ -3,10 +3,10 @@ import { runMigrations } from "./migrations";
 
 let databasePromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
-export async function getDatabase() {
+export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (!databasePromise) {
     databasePromise = (async () => {
-      const db = await SQLite.openDatabaseAsync("financial.db");
+      const db = await SQLite.openDatabaseAsync("veyra.db");
 
       await db.execAsync(`
         PRAGMA foreign_keys = ON;

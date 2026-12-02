@@ -1,175 +1,219 @@
 import { getDatabase } from "../database/database";
 import { toCents } from "../utils/money";
-import type { ObligationStatus, RecurringFrecuency } from "../types";
 
-export interface Receivable {
-  id: number;
-  name: string;
-  amount: number;
-  start_date: string;
-  due_day: number;
-  active: number;
-  frequency: RecurringFrecuency;
-  notes: string | null;
-  total_pending: number;
-  installment_count: number;
-}
+import type { RecurringFrequency } from "../types";
+import { createTransaction } from "./transaction.service";
 
-export interface ReceivableObligation {
-  id: number;
-  recurring_rule_id: number;
-  period: string;
-  amount_due: number;
-  due_date: string;
-  amount_paid: number;
-  amount_pending: number;
-  status: ObligationStatus;
-}
-
-export interface ReceivableDetails {
-  id: number;
-  name: string;
-  amount: number;
-  start_date: string;
-  due_day: number;
-  active: number;
-  notes: string | null;
-  obligations: ReceivableObligation[];
-}
+// -----------------------------------------------------------------------------
+// TIPOS
+// -----------------------------------------------------------------------------
 
 export interface CreateReceivableData {
   name: string;
   amount: number;
   startDate: string;
   dueDay: number;
-  frequency?: RecurringFrecuency;
-  notes?: string;
+  frequency: RecurringFrequency;
+  notes?: string | null;
 }
 
-function getLocalDateString(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
+export interface UpdateReceivableData {
+  name: string;
+  amount: number;
+  dueDay: number;
+  notes?: string | null;
 }
 
-function getPeriodDate(period: string, day: number): string {
-  const [year, month] = period.split("-").map(Number);
+export interface ReceivableItem {
+  id: number;
+  recurring_rule_id: number;
+  name: string;
+  amount_due: number;
+  amount_paid: number;
+  amount_pending: number;
+  due_date: string;
+  period: string;
+  frequency: RecurringFrequency;
+  notes: string | null;
+  active: number;
+  status: "pending" | "partial" | "paid";
+}
 
+export interface ReceivablePayment {
+  id: number;
+  description: string;
+  amount: number;
+  date: string;
+  notes: string | null;
+}
+
+export interface ReceivableRule {
+  id: number;
+  name: string;
+  amount: number;
+  start_date: string;
+  due_day: number;
+  frequency: RecurringFrequency;
+  notes: string | null;
+  active: number;
+}
+
+// -----------------------------------------------------------------------------
+// UTILIDADES Y VALIDACIONES
+// -----------------------------------------------------------------------------
+
+function getToday(): string {
+  const now = new Date();
+
+  return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
+}
+
+function isValidDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+
+  const [year, month, day] = value.split("-").map(Number);
+
+  const date = new Date(year, month - 1, day);
+
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+}
+
+function validateWalletId(walletId: number): void {
+  if (!Number.isInteger(walletId) || walletId <= 0) {
+    throw new Error("La billetera no es válida");
+  }
+}
+
+function validateObligationId(obligationId: number): void {
+  if (!Number.isInteger(obligationId) || obligationId <= 0) {
+    throw new Error("La cuenta por cobrar no es válida");
+  }
+}
+
+function validateRuleId(ruleId: number): void {
+  if (!Number.isInteger(ruleId) || ruleId <= 0) {
+    throw new Error("La cuenta por cobrar no es válida");
+  }
+}
+
+function validateName(name: string): string {
+  const value = name.trim();
+
+  if (!value) {
+    throw new Error("Ingresa el nombre de la cuenta por cobrar");
+  }
+
+  if (value.length > 100) {
+    throw new Error("El nombre no puede superar los 100 caracteres");
+  }
+
+  return value;
+}
+
+function validateDueDay(dueDay: number): void {
+  if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
+    throw new Error("El día de vencimiento debe estar entre 1 y 31");
+  }
+}
+
+function getDueDate(year: number, month: number, dueDay: number): string {
   const lastDay = new Date(year, month, 0).getDate();
-  const validDay = Math.min(day, lastDay);
+  const day = Math.min(dueDay, lastDay);
 
-  return `${year}-${String(month).padStart(2, "0")}-${String(validDay).padStart(2, "0")}`;
+  return [year, String(month).padStart(2, "0"), String(day).padStart(2, "0")].join("-");
 }
 
-function getStatus(amountDue: number, amountPaid: number): ObligationStatus {
-  if (amountPaid <= 0) return "pending";
-  if (amountPaid < amountDue) return "partial";
-  if (amountPaid === amountDue) return "paid";
-  return "overpaid";
-}
+// -----------------------------------------------------------------------------
+// VALIDACIÓN DE BILLETERA
+// -----------------------------------------------------------------------------
 
-/**
- * Genera las cuotas mensuales que correspondan.
- * INSERT OR IGNORE evita duplicar cuotas.
- */
+async function ensureWalletExists(walletId: number): Promise<void> {
+  validateWalletId(walletId);
 
-async function generateObligations(ruleId?: number): Promise<void> {
   const db = await getDatabase();
 
-  const rules = ruleId
-    ? await db.getAllAsync<{
-        id: number;
-        start_date: string;
-        due_day: number;
-        frequency: RecurringFrecuency;
-      }>(
-        `SELECT id, start_date, due_day, frequency
-         FROM recurring_rules
-         WHERE id = ? AND type = 'income' AND active = 1`,
-        ruleId,
-      )
-    : await db.getAllAsync<{
-        id: number;
-        start_date: string;
-        due_day: number;
-        frequency: RecurringFrecuency;
-      }>(
-        `SELECT id, start_date, due_day, frequency
-         FROM recurring_rules
-         WHERE type = 'income' AND active = 1`,
-      );
+  const wallet = await db.getFirstAsync<{ id: number }>(
+    `SELECT id
+     FROM wallets
+     WHERE id = ?`,
+    [walletId],
+  );
 
-  const today = getLocalDateString(new Date());
+  if (!wallet) {
+    throw new Error("No se encontró la billetera");
+  }
+}
 
-  const now = new Date();
-  const currentYear = now.getFullYear();
-  const currentMonth = now.getMonth() + 1;
-  const currentPeriod = `${currentYear}-${String(currentMonth).padStart(2, "0")}`;
+// -----------------------------------------------------------------------------
+// GENERACIÓN DE OBLIGACIONES
+// -----------------------------------------------------------------------------
+
+export async function generateReceivableObligations(walletId: number): Promise<void> {
+  await ensureWalletExists(walletId);
+
+  const db = await getDatabase();
+  const today = getToday();
+
+  const rules = await db.getAllAsync<{
+    id: number;
+    start_date: string;
+    due_day: number;
+    frequency: RecurringFrequency;
+    amount: number;
+  }>(
+    `SELECT
+      id,
+      start_date,
+      due_day,
+      frequency,
+      amount
+     FROM recurring_rules
+     WHERE wallet_id = ?
+       AND type = 'income'
+       AND active = 1`,
+    [walletId],
+  );
 
   for (const rule of rules) {
     if (rule.frequency === "once") {
-      if (rule.start_date > today) continue;
-
       await db.runAsync(
         `INSERT OR IGNORE INTO obligations (
           recurring_rule_id,
           period,
           amount_due,
           due_date
-        )
-        SELECT id, ?, amount, ?
-        FROM recurring_rules
-        WHERE id = ?`,
-        rule.start_date.slice(0, 7),
-        rule.start_date,
-        rule.id,
+        ) VALUES (?, ?, ?, ?)`,
+        [rule.id, rule.start_date, rule.amount, rule.start_date],
       );
 
       continue;
     }
 
-    const originalStartPeriod = rule.start_date.slice(0, 7);
+    const [startYear, startMonth] = rule.start_date.split("-").map(Number);
 
-    const existingObligations = await db.getFirstAsync<{
-      first_period: string | null;
-    }>(
-      `SELECT MIN(period) AS first_period
-       FROM obligations
-       WHERE recurring_rule_id = ?`,
-      rule.id,
-    );
-
-    const firstExistingPeriod = existingObligations?.first_period;
-
-    const startPeriod = firstExistingPeriod && firstExistingPeriod > originalStartPeriod ? firstExistingPeriod : originalStartPeriod;
-
-    if (startPeriod > currentPeriod) continue;
-
-    const [startYear, startMonth] = startPeriod.split("-").map(Number);
+    const [currentYear, currentMonth] = today.split("-").map(Number);
 
     let year = startYear;
     let month = startMonth;
 
     while (year < currentYear || (year === currentYear && month <= currentMonth)) {
-      const period = `${year}-${String(month).padStart(2, "0")}`;
-      const dueDate = getPeriodDate(period, rule.due_day);
+      const dueDate = getDueDate(year, month, rule.due_day);
 
-      await db.runAsync(
-        `INSERT OR IGNORE INTO obligations (
-          recurring_rule_id,
-          period,
-          amount_due,
-          due_date
-        )
-        SELECT id, ?, amount, ?
-        FROM recurring_rules
-        WHERE id = ?`,
-        period,
-        dueDate,
-        rule.id,
-      );
+      if (dueDate >= rule.start_date) {
+        const period = `${year}-${String(month).padStart(2, "0")}`;
+
+        await db.runAsync(
+          `INSERT OR IGNORE INTO obligations (
+            recurring_rule_id,
+            period,
+            amount_due,
+            due_date
+          ) VALUES (?, ?, ?, ?)`,
+          [rule.id, period, rule.amount, dueDate],
+        );
+      }
 
       month++;
 
@@ -181,20 +225,23 @@ async function generateObligations(ruleId?: number): Promise<void> {
   }
 }
 
-export async function createReceivable(data: CreateReceivableData): Promise<number> {
-  const name = data.name.trim();
-  const frequency = data.frequency ?? "monthly";
+// -----------------------------------------------------------------------------
+// CREAR CUENTA POR COBRAR
+// -----------------------------------------------------------------------------
 
-  if (!name) {
-    throw new Error("Debes ingresar la descripción.");
+export async function createReceivable(walletId: number, data: CreateReceivableData): Promise<number> {
+  await ensureWalletExists(walletId);
+
+  const name = validateName(data.name);
+
+  if (!isValidDate(data.startDate)) {
+    throw new Error("La fecha de inicio no es válida");
   }
 
-  if (!data.startDate) {
-    throw new Error("Debes seleccionar una fecha de inicio.");
-  }
+  validateDueDay(data.dueDay);
 
-  if (!Number.isInteger(data.dueDay) || data.dueDay < 1 || data.dueDay > 31) {
-    throw new Error("El día de vencimiento debe estar entre 1 y 31.");
+  if (data.frequency !== "monthly" && data.frequency !== "once") {
+    throw new Error("La frecuencia no es válida");
   }
 
   const amount = toCents(data.amount);
@@ -205,239 +252,443 @@ export async function createReceivable(data: CreateReceivableData): Promise<numb
   await db.withTransactionAsync(async () => {
     const result = await db.runAsync(
       `INSERT INTO recurring_rules (
-        type, name, amount, start_date, due_day, frequency, notes
-      ) VALUES ('income', ?, ?, ?, ?, ?, ?)`,
-      name,
-      amount,
-      data.startDate,
-      data.dueDay,
-      frequency,
-      data.notes?.trim() || null,
+        wallet_id,
+        type,
+        name,
+        amount,
+        start_date,
+        due_day,
+        frequency,
+        active,
+        notes
+      ) VALUES (?, 'income', ?, ?, ?, ?, ?, 1, ?)`,
+      [walletId, name, amount, data.startDate, data.dueDay, data.frequency, data.notes?.trim() || null],
     );
 
     ruleId = result.lastInsertRowId;
 
-    if (frequency === "once") {
-      await db.runAsync(
-        `INSERT INTO transactions (
-          type, description, amount, date
-        ) VALUES ('expense', ?, ?, ?)`,
-        `Préstamo otorgado a ${name}`,
-        amount,
-        data.startDate,
-      );
+    await generateReceivableObligations(walletId);
+
+    // Una cuenta única representa dinero que prestamos.
+    if (data.frequency === "once") {
+      await createTransaction(walletId, {
+        type: "expense",
+        description: `Préstamo a ${name}`,
+        amount: data.amount,
+        date: data.startDate,
+        notes: data.notes?.trim(),
+      });
     }
   });
-
-  await generateObligations(ruleId);
 
   return ruleId;
 }
 
-export interface UpdateReceivableData {
-  id: number;
-  name: string;
-  amount: number;
-  startDate: string;
-  dueDay: number;
-  frequency?: RecurringFrecuency;
-  notes?: string;
-}
+// -----------------------------------------------------------------------------
+// CONSULTAR CUENTAS POR COBRAR
+// -----------------------------------------------------------------------------
 
-export async function updateReceivable(data: UpdateReceivableData): Promise<void> {
-  if (!Number.isInteger(data.id) || data.id <= 0) {
-    throw new Error("La cuenta seleccionada no es válida.");
-  }
-
-  const name = data.name.trim();
-
-  if (!name) {
-    throw new Error("Debes ingresar el nombre de la persona.");
-  }
-
-  if (!data.startDate) {
-    throw new Error("Debes seleccionar una fecha de inicio.");
-  }
-
-  if (!Number.isInteger(data.dueDay) || data.dueDay < 1 || data.dueDay > 31) {
-    throw new Error("El día de vencimiento debe estar entre 1 y 31.");
-  }
-
-  const amount = toCents(data.amount);
-  const db = await getDatabase();
-
-  const result = await db.runAsync(
-    `UPDATE recurring_rules
-     SET
-       name = ?,
-       amount = ?,
-       start_date = ?,
-       due_day = ?,
-       frequency = COALESCE(?, frequency),
-       notes = ?
-     WHERE id = ? AND type = 'income'`,
-    name,
-    amount,
-    data.startDate,
-    data.dueDay,
-    data.frequency ?? null,
-    data.notes?.trim() || null,
-    data.id,
-  );
-
-  if (result.changes === 0) {
-    throw new Error("No se encontró la cuenta por cobrar.");
-  }
-}
-
-export async function getReceivables(): Promise<Receivable[]> {
-  await generateObligations();
+export async function getReceivables(walletId: number): Promise<ReceivableItem[]> {
+  await generateReceivableObligations(walletId);
 
   const db = await getDatabase();
-
-  return db.getAllAsync<Receivable>(
-    `SELECT
-      r.id,
-      r.name,
-      r.amount,
-      r.start_date,
-      r.due_day,
-      r.frequency,
-      r.active,
-      r.notes,
-      COALESCE(
-        SUM(o.amount_due - COALESCE(p.amount_paid, 0)), 0
-      ) AS total_pending,
-      COUNT(o.id) AS installment_count
-
-    FROM recurring_rules r
-
-    LEFT JOIN obligations o
-      ON o.recurring_rule_id = r.id
-
-    LEFT JOIN (
-      SELECT obligation_id, SUM(amount) AS amount_paid
-      FROM transactions
-      WHERE obligation_id IS NOT NULL
-      GROUP BY obligation_id
-    ) p ON p.obligation_id = o.id
-
-    WHERE r.type = 'income' AND r.active = 1
-
-    GROUP BY r.id
-    ORDER BY r.created_at DESC, r.id DESC`,
-  );
-}
-
-export async function getReceivableDetails(id: number): Promise<ReceivableDetails | null> {
-  await generateObligations(id);
-
-  const db = await getDatabase();
-
-  const rule = await db.getFirstAsync<Omit<ReceivableDetails, "obligations">>(
-    `SELECT id, name, amount, start_date, due_day, frequency, active, notes
-     FROM recurring_rules
-     WHERE id = ? AND type = 'income'`,
-    id,
-  );
-
-  if (!rule) return null;
 
   const rows = await db.getAllAsync<{
     id: number;
     recurring_rule_id: number;
-    period: string;
+    name: string;
     amount_due: number;
-    due_date: string;
     amount_paid: number;
+    due_date: string;
+    period: string;
+    frequency: RecurringFrequency;
+    active: number;
+    notes: string | null;
   }>(
-    `SELECT
+    `
+    SELECT
       o.id,
       o.recurring_rule_id,
-      o.period,
+      r.name,
       o.amount_due,
+      COALESCE(SUM(t.amount), 0) AS amount_paid,
       o.due_date,
-      COALESCE(SUM(t.amount), 0) AS amount_paid
-
-    FROM obligations o
-
+      o.period,
+      r.frequency,
+      r.active,
+      r.notes
+      FROM obligations o
+    INNER JOIN recurring_rules r
+        ON r.id = o.recurring_rule_id
     LEFT JOIN transactions t
       ON t.obligation_id = o.id
-
-    WHERE o.recurring_rule_id = ?
-
-    GROUP BY o.id
-    ORDER BY o.created_at DESC, o.id DESC`,
-    id,
+      AND t.type = 'income'
+      AND t.wallet_id = r.wallet_id
+      WHERE r.wallet_id = ?
+        AND r.type = 'income'
+      GROUP BY o.id
+      ORDER BY o.due_date DESC, o.id DESC
+     `,
+    [walletId],
   );
 
-  const obligations: ReceivableObligation[] = rows.map((row) => {
-    const amountPending = Math.max(0, row.amount_due - row.amount_paid);
+  return rows.map((row) => {
+    const pending = Math.max(0, row.amount_due - row.amount_paid);
+
+    let status: ReceivableItem["status"] = "pending";
+
+    if (pending === 0) {
+      status = "paid";
+    } else if (row.amount_paid > 0) {
+      status = "partial";
+    }
 
     return {
       ...row,
-      amount_pending: amountPending,
-      status: getStatus(row.amount_due, row.amount_paid),
+      amount_pending: pending,
+      status,
     };
   });
-
-  return {
-    ...rule,
-    obligations,
-  };
 }
 
-export async function registerReceivablePayment(obligationId: number, amount: number, date = getLocalDateString(new Date())): Promise<void> {
-  const amountInCents = toCents(amount);
+export async function getReceivablePayments(walletId: number, obligationId: number): Promise<ReceivablePayment[]> {
+  await ensureWalletExists(walletId);
+  validateObligationId(obligationId);
+
   const db = await getDatabase();
+
+  return db.getAllAsync<ReceivablePayment>(
+    `SELECT
+      t.id,
+      t.description,
+      t.amount,
+      t.date,
+      t.notes
+     FROM transactions t
+     INNER JOIN obligations o
+       ON o.id = t.obligation_id
+     INNER JOIN recurring_rules r
+       ON r.id = o.recurring_rule_id
+     WHERE t.wallet_id = ?
+       AND o.id = ?
+       AND r.type = 'income'
+       AND r.wallet_id = ?
+       AND t.type = 'income'
+     ORDER BY t.date DESC, t.id DESC`,
+    [walletId, obligationId, walletId],
+  );
+}
+
+// -----------------------------------------------------------------------------
+// REGISTRAR PAGO
+// -----------------------------------------------------------------------------
+
+export async function registerReceivablePayment(walletId: number, obligationId: number, amount: number, date: string = getToday()): Promise<number> {
+  await ensureWalletExists(walletId);
+  validateObligationId(obligationId);
+
+  if (!isValidDate(date)) {
+    throw new Error("La fecha del pago no es válida");
+  }
+
+  const paymentAmount = toCents(amount);
+  const db = await getDatabase();
+
+  let transactionId = 0;
 
   await db.withTransactionAsync(async () => {
     const obligation = await db.getFirstAsync<{
+      id: number;
       amount_due: number;
       name: string;
       period: string;
     }>(
-      `SELECT o.amount_due, r.name, o.period
+      `SELECT
+        o.id,
+        o.amount_due,
+        r.name,
+        o.period
        FROM obligations o
        INNER JOIN recurring_rules r
          ON r.id = o.recurring_rule_id
-       WHERE o.id = ? AND r.type = 'income'`,
-      obligationId,
+       WHERE o.id = ?
+         AND r.wallet_id = ?
+         AND r.type = 'income'`,
+      [obligationId, walletId],
     );
 
     if (!obligation) {
-      throw new Error("No se encontró la cuota seleccionada.");
+      throw new Error("No se encontró la cuenta por cobrar");
     }
 
     const paid = await db.getFirstAsync<{ total: number }>(
       `SELECT COALESCE(SUM(amount), 0) AS total
        FROM transactions
-       WHERE obligation_id = ?`,
-      obligationId,
+       WHERE obligation_id = ?
+         AND type = 'income'`,
+      [obligationId],
     );
 
     const pending = obligation.amount_due - (paid?.total ?? 0);
 
     if (pending <= 0) {
-      throw new Error("Esta cuota ya está pagada.");
+      throw new Error("Esta cuenta por cobrar ya está pagada");
     }
 
-    if (amountInCents > pending) {
-      throw new Error("El abono no puede superar el importe pendiente.");
+    if (paymentAmount > pending) {
+      throw new Error("El pago supera el importe pendiente");
     }
 
-    await db.runAsync(
+    const result = await db.runAsync(
       `INSERT INTO transactions (
+        wallet_id,
         type,
         description,
         amount,
         date,
-        obligation_id
-      ) VALUES ('income', ?, ?, ?, ?)`,
-      `Pago de ${obligation.name} - ${obligation.period}`,
-      amountInCents,
-      date,
-      obligationId,
+        category_id,
+        obligation_id,
+        notes
+      ) VALUES (?, 'income', ?, ?, ?, NULL, ?, NULL)`,
+      [walletId, `Cobro de ${obligation.name} - ${obligation.period}`, paymentAmount, date, obligationId],
     );
+
+    transactionId = result.lastInsertRowId;
   });
+
+  return transactionId;
+}
+
+/**
+ * Obtiene los datos originales de una cuenta por cobrar.
+ */
+export async function getReceivableRule(walletId: number, ruleId: number): Promise<ReceivableRule> {
+  await ensureWalletExists(walletId);
+  validateRuleId(ruleId);
+
+  const db = await getDatabase();
+
+  const rule = await db.getFirstAsync<ReceivableRule>(
+    `SELECT
+      id,
+      name,
+      amount,
+      start_date,
+      due_day,
+      frequency,
+      notes,
+      active
+     FROM recurring_rules
+     WHERE id = ?
+       AND wallet_id = ?
+       AND type = 'income'`,
+    [ruleId, walletId],
+  );
+
+  if (!rule) {
+    throw new Error("No se encontró la cuenta por cobrar");
+  }
+
+  return rule;
+}
+
+// -----------------------------------------------------------------------------
+// EDITAR CUENTA POR COBRAR
+// -----------------------------------------------------------------------------
+
+/**
+ * Actualiza una cuenta por cobrar.
+ *
+ * Conserva las obligaciones que tienen pagos.
+ * Regenera las obligaciones futuras sin pagos.
+ */
+export async function updateReceivable(walletId: number, ruleId: number, data: UpdateReceivableData): Promise<void> {
+  await ensureWalletExists(walletId);
+  validateRuleId(ruleId);
+
+  const name = validateName(data.name);
+  validateDueDay(data.dueDay);
+
+  const amount = toCents(data.amount);
+  const db = await getDatabase();
+  const today = getToday();
+
+  await db.withTransactionAsync(async () => {
+    const rule = await db.getFirstAsync<{
+      frequency: RecurringFrequency;
+      amount: number;
+    }>(
+      `SELECT frequency, amount
+       FROM recurring_rules
+       WHERE id = ?
+         AND wallet_id = ?
+         AND type = 'income'
+         AND active = 1`,
+      [ruleId, walletId],
+    );
+
+    if (!rule) {
+      throw new Error("No se encontró la cuenta por cobrar activa");
+    }
+
+    const payments = await db.getFirstAsync<{ total: number }>(
+      `SELECT COUNT(*) AS total
+       FROM obligations o
+       INNER JOIN transactions t
+         ON t.obligation_id = o.id
+       WHERE o.recurring_rule_id = ?
+         AND t.wallet_id = ?
+         AND t.type = 'income'`,
+      [ruleId, walletId],
+    );
+
+    const hasPayments = (payments?.total ?? 0) > 0;
+
+    // Una cuenta única con pagos conserva su importe original.
+    if (rule.frequency === "once" && hasPayments) {
+      if (amount !== rule.amount) {
+        throw new Error("Esta cuenta ya tiene pagos registrados. No puedes modificar su importe.");
+      }
+
+      await db.runAsync(
+        `UPDATE recurring_rules
+         SET name = ?,
+             notes = ?
+         WHERE id = ?
+           AND wallet_id = ?
+           AND type = 'income'
+           AND active = 1`,
+        [name, data.notes?.trim() || null, ruleId, walletId],
+      );
+
+      return;
+    }
+
+    // Elimina obligaciones sin pagos que pueden regenerarse.
+    if (rule.frequency === "once") {
+      await db.runAsync(
+        `DELETE FROM obligations
+         WHERE recurring_rule_id = ?
+           AND NOT EXISTS (
+             SELECT 1
+             FROM transactions t
+             WHERE t.obligation_id = obligations.id
+           )`,
+        [ruleId],
+      );
+    } else {
+      await db.runAsync(
+        `DELETE FROM obligations
+         WHERE recurring_rule_id = ?
+           AND due_date > ?
+           AND NOT EXISTS (
+             SELECT 1
+             FROM transactions t
+             WHERE t.obligation_id = obligations.id
+           )`,
+        [ruleId, today],
+      );
+    }
+
+    const result = await db.runAsync(
+      `UPDATE recurring_rules
+       SET name = ?,
+           amount = ?,
+           due_day = ?,
+           notes = ?
+       WHERE id = ?
+         AND wallet_id = ?
+         AND type = 'income'
+         AND active = 1`,
+      [name, amount, data.dueDay, data.notes?.trim() || null, ruleId, walletId],
+    );
+
+    if (result.changes === 0) {
+      throw new Error("No se pudo actualizar la cuenta por cobrar");
+    }
+  });
+
+  await generateReceivableObligations(walletId);
+}
+
+// -----------------------------------------------------------------------------
+// ELIMINAR CUENTA POR COBRAR
+// -----------------------------------------------------------------------------
+
+export async function deleteReceivable(walletId: number, ruleId: number): Promise<void> {
+  await ensureWalletExists(walletId);
+  validateRuleId(ruleId);
+
+  const db = await getDatabase();
+
+  await db.withTransactionAsync(async () => {
+    const rule = await db.getFirstAsync<{ id: number }>(
+      `SELECT id
+       FROM recurring_rules
+       WHERE id = ?
+         AND wallet_id = ?
+         AND type = 'income'`,
+      [ruleId, walletId],
+    );
+
+    if (!rule) {
+      throw new Error("No se encontró la cuenta por cobrar");
+    }
+
+    const payments = await db.getFirstAsync<{ total: number }>(
+      `SELECT COUNT(*) AS total
+       FROM transactions t
+       INNER JOIN obligations o
+         ON o.id = t.obligation_id
+       WHERE o.recurring_rule_id = ?`,
+      [ruleId],
+    );
+
+    if ((payments?.total ?? 0) > 0) {
+      throw new Error("No puedes eliminar esta cuenta porque tiene pagos registrados. " + "Puedes desactivarla para conservar su historial.");
+    }
+
+    await db.runAsync(
+      `DELETE FROM obligations
+       WHERE recurring_rule_id = ?`,
+      [ruleId],
+    );
+
+    const result = await db.runAsync(
+      `DELETE FROM recurring_rules
+       WHERE id = ?
+         AND wallet_id = ?
+         AND type = 'income'`,
+      [ruleId, walletId],
+    );
+
+    if (result.changes === 0) {
+      throw new Error("No se pudo eliminar la cuenta por cobrar");
+    }
+  });
+}
+
+// -----------------------------------------------------------------------------
+// DESACTIVAR CUENTA POR COBRAR
+// -----------------------------------------------------------------------------
+
+export async function deactivateReceivable(walletId: number, ruleId: number): Promise<void> {
+  await ensureWalletExists(walletId);
+  validateRuleId(ruleId);
+
+  const db = await getDatabase();
+
+  const result = await db.runAsync(
+    `UPDATE recurring_rules
+     SET active = 0
+     WHERE id = ?
+       AND wallet_id = ?
+       AND type = 'income'
+       AND active = 1`,
+    [ruleId, walletId],
+  );
+
+  if (result.changes === 0) {
+    throw new Error("No se encontró la cuenta por cobrar activa");
+  }
 }

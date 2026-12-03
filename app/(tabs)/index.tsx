@@ -1,12 +1,11 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, StyleSheet, TouchableOpacity } from "react-native";
-import { useFocusEffect, router } from "expo-router";
+import { ActivityIndicator, StyleSheet } from "react-native";
+import { useFocusEffect } from "expo-router";
 import { useWallet } from "../../src/contexts/WalletContext";
-import { getDashboardSummary, type DashboardSummary } from "../../src/services/dashboard.service";
+import { getDashboardSummary, type DashboardSummary, type CategorySummaryItem } from "../../src/services/dashboard.service";
 import { formatMoney } from "@/src/utils/money";
 import Card from "@/src/components/Card";
 import CardList from "@/src/components/CardList";
-import TransactionList from "@/src/components/TransactionList";
 import HeaderTitle from "@/src/components/HeaderTitle";
 import Button from "@/src/components/Button";
 import { Text, View } from "@/src/components/Themed";
@@ -41,7 +40,6 @@ export default function DashboardScreen() {
 
   function changeWallet() {
     clearWallet();
-    // router.replace("/");
   }
 
   if (loading || !summary) {
@@ -74,15 +72,53 @@ export default function DashboardScreen() {
         ]}
       />
 
-      <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Movimientos recientes</Text>
+      <Text style={styles.sectionTitle}>Gastos por categoría</Text>
 
-        <TouchableOpacity onPress={() => router.push("/(tabs)/transactions")}>
-          <Text style={styles.seeAll}>Ver todos</Text>
-        </TouchableOpacity>
-      </View>
+      <CategorySummary items={summary.expenseByCategory} emptyMessage="No hay gastos registrados este mes." color="#DC2626" />
 
-      <TransactionList withResume={false} withFilters={false} transactions={summary.recentTransactions} categories={[]} loading={loading} />
+      <Text style={styles.sectionTitle}>Ingresos por categoría</Text>
+
+      <CategorySummary items={summary.incomeByCategory} emptyMessage="No hay ingresos registrados este mes." color="#059669" />
+    </View>
+  );
+}
+
+interface CategorySummaryProps {
+  items: CategorySummaryItem[];
+  emptyMessage: string;
+  color: string;
+}
+
+function CategorySummary({ items, emptyMessage, color }: CategorySummaryProps) {
+  if (items.length === 0) {
+    return <Text style={styles.emptyMessage}>{emptyMessage}</Text>;
+  }
+
+  return (
+    <View style={styles.categoryList}>
+      {items.map((item, index) => (
+        <View key={item.categoryId ?? `uncategorized-${index}`} style={styles.categoryItem}>
+          <View style={styles.categoryHeader}>
+            <Text style={styles.categoryName}>{item.categoryName}</Text>
+
+            <Text style={styles.categoryAmount}>{formatMoney(item.amount)}</Text>
+          </View>
+
+          <View style={styles.progressBackground}>
+            <View
+              style={[
+                styles.progressBar,
+                {
+                  width: `${Math.min(item.percentage, 100)}%`,
+                  backgroundColor: color,
+                },
+              ]}
+            />
+          </View>
+
+          <Text style={styles.percentage}>{item.percentage.toFixed(1)}%</Text>
+        </View>
+      ))}
     </View>
   );
 }
@@ -99,30 +135,50 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     marginBottom: 22,
   },
-
   sectionTitle: {
     fontSize: 18,
     fontWeight: "700",
-    // color: "#757575",
     marginTop: 25,
     marginBottom: 13,
   },
-
-  income: {
-    color: "#059669",
+  categoryList: {
+    gap: 18,
   },
-  expense: {
-    color: "#DC2626",
+  categoryItem: {
+    gap: 7,
   },
-
-  sectionHeader: {
+  categoryHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 12,
   },
-  seeAll: {
-    color: "#2563EB",
+  categoryName: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: "500",
+  },
+  categoryAmount: {
+    fontSize: 15,
     fontWeight: "600",
-    marginTop: 25,
+  },
+  progressBackground: {
+    height: 8,
+    borderRadius: 10,
+    backgroundColor: "#E5E7EB",
+    overflow: "hidden",
+  },
+  progressBar: {
+    height: "100%",
+    borderRadius: 10,
+  },
+  percentage: {
+    fontSize: 12,
+    color: "#757575",
+    textAlign: "right",
+  },
+  emptyMessage: {
+    fontSize: 14,
+    color: "#757575",
   },
 });

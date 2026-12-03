@@ -1,5 +1,11 @@
 import { getDatabase } from "../database/database";
-import type { TransactionListItem } from "../repositories/transaction.repository";
+
+export interface CategorySummaryItem {
+  categoryId: number | null;
+  categoryName: string;
+  amount: number;
+  percentage: number;
+}
 
 export interface DashboardSummary {
   balance: number;
@@ -7,7 +13,8 @@ export interface DashboardSummary {
   totalExpense: number;
   monthIncome: number;
   monthExpense: number;
-  recentTransactions: TransactionListItem[];
+  incomeByCategory: CategorySummaryItem[];
+  expenseByCategory: CategorySummaryItem[];
 }
 
 function getCurrentMonthRange() {
@@ -16,9 +23,13 @@ function getCurrentMonthRange() {
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, "0");
 
+  const nextMonth = new Date(year, now.getMonth() + 1, 1);
+  const endYear = nextMonth.getFullYear();
+  const endMonth = String(nextMonth.getMonth() + 1).padStart(2, "0");
+
   return {
     start: `${year}-${month}-01`,
-    end: `${year}-${month}-31`,
+    end: `${endYear}-${endMonth}-01`,
   };
 }
 
@@ -46,7 +57,7 @@ export async function getDashboardSummary(walletId: number): Promise<DashboardSu
       COALESCE(
         SUM(
           CASE
-            WHEN type = 'income' AND date >= ? AND date <= ?
+            WHEN type = 'income' AND date >= ? AND date < ?
             THEN amount ELSE 0
           END
         ),
@@ -56,7 +67,7 @@ export async function getDashboardSummary(walletId: number): Promise<DashboardSu
       COALESCE(
         SUM(
           CASE
-            WHEN type = 'expense' AND date >= ? AND date <= ?
+            WHEN type = 'expense' AND date >= ? AND date < ?
             THEN amount ELSE 0
           END
         ),
@@ -72,28 +83,53 @@ export async function getDashboardSummary(walletId: number): Promise<DashboardSu
     walletId,
   );
 
-  const recentTransactions = await db.getAllAsync<TransactionListItem>(
+  const categoryRows = await db.getAllAsync<{
+    category_id: number | null;
+    category_name: string | null;
+    type: "income" | "expense";
+    total: number;
+  }>(
     `SELECT
-      t.id,
-      t.wallet_id,
-      t.type,
-      t.description,
-      t.amount,
-      t.date,
       t.category_id,
       c.name AS category_name,
-      t.obligation_id,
-      t.notes,
-      t.created_at
+      t.type,
+      SUM(t.amount) AS total
     FROM transactions t
     LEFT JOIN categories c
       ON c.id = t.category_id
       AND c.wallet_id = t.wallet_id
     WHERE t.wallet_id = ?
-    ORDER BY t.date DESC, t.id DESC
-    LIMIT 5`,
+      AND t.date >= ?
+      AND t.date < ?
+    GROUP BY t.type, t.category_id, c.name
+    ORDER BY total DESC`,
     walletId,
+    start,
+    end,
   );
+
+  const incomeByCategory: CategorySummaryItem[] = [];
+  const expenseByCategory: CategorySummaryItem[] = [];
+
+  const monthIncome = Number(totals?.month_income ?? 0);
+  const monthExpense = Number(totals?.month_expense ?? 0);
+
+  for (const row of categoryRows) {
+    const amount = Number(row.total);
+
+    const item: CategorySummaryItem = {
+      categoryId: row.category_id,
+      categoryName: row.category_name ?? "Sin categoría",
+      amount,
+      percentage: row.type === "income" ? (monthIncome > 0 ? (amount / monthIncome) * 100 : 0) : monthExpense > 0 ? (amount / monthExpense) * 100 : 0,
+    };
+
+    if (row.type === "income") {
+      incomeByCategory.push(item);
+    } else {
+      expenseByCategory.push(item);
+    }
+  }
 
   const totalIncome = Number(totals?.total_income ?? 0);
   const totalExpense = Number(totals?.total_expense ?? 0);
@@ -102,8 +138,9 @@ export async function getDashboardSummary(walletId: number): Promise<DashboardSu
     balance: totalIncome - totalExpense,
     totalIncome,
     totalExpense,
-    monthIncome: Number(totals?.month_income ?? 0),
-    monthExpense: Number(totals?.month_expense ?? 0),
-    recentTransactions,
+    monthIncome,
+    monthExpense,
+    incomeByCategory,
+    expenseByCategory,
   };
 }

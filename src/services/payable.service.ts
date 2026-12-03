@@ -252,11 +252,25 @@ export async function createPayable(walletId: number, data: CreatePayableData): 
 
     // Una cuenta única representa dinero que recibimos prestado.
     if (data.frequency === "once") {
+      const obligation = await db.getFirstAsync<{ id: number }>(
+        `SELECT id
+        FROM obligations
+        WHERE recurring_rule_id = ?
+          AND period = ?`,
+        ruleId,
+        data.startDate,
+      );
+
+      if (!obligation) {
+        throw new Error("No se pudo generar la obligación por pagar.");
+      }
+
       await createTransaction(walletId, {
         type: "income",
         description: `Préstamo recibido: ${name}`,
         amount: data.amount,
         date: data.startDate,
+        obligationId: obligation.id,
         notes: data.notes?.trim(),
       });
     }

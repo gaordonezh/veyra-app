@@ -16,7 +16,6 @@ interface TransactionListProps {
   loading: boolean;
   withFilters: boolean;
   withResume: boolean;
-  fullWidth: boolean;
 }
 
 type FilterType = "all" | "income" | "expense";
@@ -29,7 +28,7 @@ function isValidDate(value: string): boolean {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-const TransactionList = ({ categories, loading, transactions, withFilters, withResume, fullWidth }: TransactionListProps) => {
+const TransactionList = ({ categories, loading, transactions, withFilters, withResume }: TransactionListProps) => {
   const [filter, setFilter] = useState<FilterType>("all");
   const [search, setSearch] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -114,7 +113,7 @@ const TransactionList = ({ categories, loading, transactions, withFilters, withR
           </Pressable>
         );
       }}
-      contentContainerStyle={[styles.list, !fullWidth ? styles.listFull : undefined]}
+      contentContainerStyle={styles.list}
       ListHeaderComponent={
         <View>
           {withFilters ? (
@@ -205,9 +204,6 @@ export default TransactionList;
 const styles = StyleSheet.create({
   list: {
     paddingBottom: 30,
-  },
-  listFull: {
-    paddingHorizontal: 16,
   },
   sectionTitle: {
     fontSize: 14,

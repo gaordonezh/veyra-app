@@ -94,24 +94,6 @@ export default function TabLayout() {
           ),
         }}
       />
-
-      <Tabs.Screen
-        name="categories"
-        options={{
-          title: "Categorías",
-          tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{
-                ios: "tag.fill",
-                android: "category",
-                web: "category",
-              }}
-              tintColor={color}
-              size={24}
-            />
-          ),
-        }}
-      />
     </Tabs>
   );
 }

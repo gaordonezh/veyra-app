@@ -59,7 +59,7 @@ export default function PayablesScreen() {
         title={formatMoney(pendingTotal)}
         list={[
           { label: "Pagado", value: formatMoney(paidTotal) },
-          { label: "Obligaciones pendientes", value: formatMoney(pendingCount) },
+          { label: "Obligaciones pendientes", value: String(pendingCount) },
         ]}
       />
 
@@ -72,9 +72,8 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     padding: 20,
-    // backgroundColor: "#F5F6F8",
+    paddingBottom: 32,
     gap: 16,
-    flexDirection: "column",
   },
   header: {
     flexDirection: "row",

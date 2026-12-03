@@ -48,21 +48,19 @@ export default function TransactionsScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <HeaderTitle helper="Ingresos y gastos" title="Movimientos" />
+      <HeaderTitle helper="Ingresos y gastos" title="Movimientos" />
 
-        <View style={styles.actions}>
-          <Button
-            size="normal"
-            label={showFilters ? "Ocultar filtros" : "Mostrar filtros"}
-            variant="outlined"
-            onPress={() => setShowFilters(!showFilters)}
-          />
-          <Button size="normal" label="+ Nuevo" onPress={() => router.push("/transaction/new")} />
-        </View>
+      <View style={styles.actions}>
+        <Button
+          size="normal"
+          label={showFilters ? "Ocultar filtros" : "Mostrar filtros"}
+          variant="outlined"
+          onPress={() => setShowFilters(!showFilters)}
+        />
+        <Button size="normal" label="+ Nuevo" onPress={() => router.push("/transaction/new")} />
       </View>
 
-      <TransactionList fullWidth={false} withResume withFilters={showFilters} transactions={transactions} categories={categories} loading={loading} />
+      <TransactionList withResume withFilters={showFilters} transactions={transactions} categories={categories} loading={loading} />
     </View>
   );
 }
@@ -70,9 +68,8 @@ export default function TransactionsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-  },
-  header: {
-    paddingHorizontal: 20,
+    padding: 20,
+    paddingBottom: 32,
   },
   actions: {
     flexDirection: "row",

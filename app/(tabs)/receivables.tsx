@@ -55,7 +55,7 @@ export default function ReceivablesScreen() {
         helper="Total pendientes por cobrar"
         title={formatMoney(pendingTotal)}
         list={[
-          { label: "Pendientes", value: formatMoney(pendingCount) },
+          { label: "Pendientes", value: String(pendingCount) },
           { label: "Cobrado", value: formatMoney(paidTotal) },
         ]}
       />
@@ -69,8 +69,8 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     padding: 20,
+    paddingBottom: 32,
     gap: 16,
-    flexDirection: "column",
   },
   header: {
     flexDirection: "row",

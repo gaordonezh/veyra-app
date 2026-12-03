@@ -19,6 +19,7 @@ export interface CreateTransactionData {
   amount: number;
   date: string;
   categoryId?: number | null;
+  obligationId?: number | null;
   notes?: string;
 }
 
@@ -66,6 +67,7 @@ export async function createTransaction(walletId: number, data: CreateTransactio
     amount,
     date: data.date,
     categoryId: data.categoryId ?? null,
+    obligationId: data.obligationId ?? null,
     notes: data.notes?.trim() || null,
   });
 }

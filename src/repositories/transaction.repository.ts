@@ -29,6 +29,7 @@ export interface CreateTransactionRecord {
   amount: number;
   date: string;
   categoryId: number | null;
+  obligationId: number | null;
   notes: string | null;
 }
 
@@ -61,6 +62,23 @@ export async function createTransaction(db: SQLiteDatabase, data: CreateTransact
     }
   }
 
+  if (data.obligationId !== null) {
+    const obligation = await db.getFirstAsync<{ id: number }>(
+      `SELECT o.id
+       FROM obligations o
+       INNER JOIN recurring_rules r
+         ON r.id = o.recurring_rule_id
+       WHERE o.id = ?
+         AND r.wallet_id = ?`,
+      data.obligationId,
+      data.walletId,
+    );
+
+    if (!obligation) {
+      throw new Error("La obligación no pertenece a esta billetera.");
+    }
+  }
+
   const result = await db.runAsync(
     `INSERT INTO transactions (
       wallet_id,
@@ -72,13 +90,14 @@ export async function createTransaction(db: SQLiteDatabase, data: CreateTransact
       obligation_id,
       notes
     )
-    VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     data.walletId,
     data.type,
     data.description,
     data.amount,
     data.date,
     data.categoryId,
+    data.obligationId,
     data.notes,
   );
 

@@ -3,6 +3,7 @@ import { Text, View } from "@/src/components/Themed";
 import { Category } from "../types";
 import { StyleSheet } from "react-native";
 import { inputStyles } from "@/src/components/Input";
+import { useRouter } from "expo-router";
 
 interface CategorySelectProps {
   data: Array<Category>;
@@ -11,9 +12,14 @@ interface CategorySelectProps {
 }
 
 const CategorySelect = ({ data, setValue, value }: CategorySelectProps) => {
+  const router = useRouter();
+
   return (
-    <View transparent>
-      <Text style={inputStyles.label}>Categoría</Text>
+    <View transparent style={styles.top}>
+      <View style={styles.header}>
+        <Text style={[inputStyles.label, styles.inputLabel]}>Categoría</Text>
+        <Button label="+ Agregar" onPress={() => router.push("/categories/manage")} size="small" variant="text" />
+      </View>
 
       {data.length === 0 ? (
         <Text style={styles.helper}>No tienes categorías de este tipo. Puedes crear una desde la pestaña Categorías.</Text>
@@ -38,9 +44,21 @@ const CategorySelect = ({ data, setValue, value }: CategorySelectProps) => {
 export default CategorySelect;
 
 const styles = StyleSheet.create({
+  top: {
+    marginTop: 20,
+  },
   helper: {
     color: "#6B7280",
     lineHeight: 20,
+  },
+  inputLabel: {
+    marginBottom: 0,
+    marginTop: 0,
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
   },
   categoriesContainer: {
     flexDirection: "row",

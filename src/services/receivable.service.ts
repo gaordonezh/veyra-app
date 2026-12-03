@@ -271,11 +271,25 @@ export async function createReceivable(walletId: number, data: CreateReceivableD
 
     // Una cuenta única representa dinero que prestamos.
     if (data.frequency === "once") {
+      const obligation = await db.getFirstAsync<{ id: number }>(
+        `SELECT id
+        FROM obligations
+        WHERE recurring_rule_id = ?
+          AND period = ?`,
+        ruleId,
+        data.startDate,
+      );
+
+      if (!obligation) {
+        throw new Error("No se pudo generar la obligación por cobrar.");
+      }
+
       await createTransaction(walletId, {
         type: "expense",
         description: `Préstamo a ${name}`,
         amount: data.amount,
         date: data.startDate,
+        obligationId: obligation.id,
         notes: data.notes?.trim(),
       });
     }

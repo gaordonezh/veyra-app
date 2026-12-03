@@ -49,7 +49,7 @@ export default function DashboardScreen() {
   }
 
   return (
-    <View style={[styles.container, styles.content]}>
+    <View style={styles.container}>
       <View style={styles.header}>
         <HeaderTitle title="Mi Billetera" helper={activeWallet?.name ?? "Billetera"} />
         <Button label="Cambiar" onPress={changeWallet} variant="text" />
@@ -82,7 +82,7 @@ export default function DashboardScreen() {
         </TouchableOpacity>
       </View>
 
-      <TransactionList fullWidth withResume={false} withFilters={false} transactions={summary.recentTransactions} categories={[]} loading={loading} />
+      <TransactionList withResume={false} withFilters={false} transactions={summary.recentTransactions} categories={[]} loading={loading} />
     </View>
   );
 }
@@ -90,11 +90,8 @@ export default function DashboardScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    // backgroundColor: "#FFFFFF",
-  },
-  content: {
-    padding: 18,
-    paddingBottom: 35,
+    padding: 20,
+    paddingBottom: 32,
   },
   header: {
     flexDirection: "row",

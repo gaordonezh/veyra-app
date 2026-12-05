@@ -119,7 +119,7 @@ export async function getDashboardSummary(walletId: number): Promise<DashboardSu
 
     const item: CategorySummaryItem = {
       categoryId: row.category_id,
-      categoryName: row.category_name ?? "Sin categoría",
+      categoryName: row.category_name ?? `Por ${row.type === "expense" ? "pagar" : "cobrar"}`,
       amount,
       percentage: row.type === "income" ? (monthIncome > 0 ? (amount / monthIncome) * 100 : 0) : monthExpense > 0 ? (amount / monthExpense) * 100 : 0,
     };

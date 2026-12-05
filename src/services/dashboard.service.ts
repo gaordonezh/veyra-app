@@ -17,13 +17,10 @@ export interface DashboardSummary {
   expenseByCategory: CategorySummaryItem[];
 }
 
-function getCurrentMonthRange() {
-  const now = new Date();
+function getCurrentMonthRange(year: number, monthInt: number) {
+  const month = String(monthInt + 1).padStart(2, "0");
 
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-
-  const nextMonth = new Date(year, now.getMonth() + 1, 1);
+  const nextMonth = new Date(year, monthInt + 1, 1);
   const endYear = nextMonth.getFullYear();
   const endMonth = String(nextMonth.getMonth() + 1).padStart(2, "0");
 
@@ -33,9 +30,9 @@ function getCurrentMonthRange() {
   };
 }
 
-export async function getDashboardSummary(walletId: number): Promise<DashboardSummary> {
+export async function getDashboardSummary(walletId: number, year: number, month: number): Promise<DashboardSummary> {
   const db = await getDatabase();
-  const { start, end } = getCurrentMonthRange();
+  const { start, end } = getCurrentMonthRange(year, month);
 
   const totals = await db.getFirstAsync<{
     total_income: number;
